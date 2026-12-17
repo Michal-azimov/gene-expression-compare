@@ -156,6 +156,20 @@ Optional arguments:
 | `--groups` | all groups in the column | Which groups to compare (at least 2). Group names with spaces go in quotes, e.g. `"solids only"` |
 | `--out` | `results` | Folder for the CSV files and the `plots/` folder |
 
+Run the tests:
+
+```
+pytest -v
+```
+
+## Files
+
+| File | What it is |
+|---|---|
+| [`compare_groups.py`](compare_groups.py) | The program |
+| [`test_compare_groups.py`](test_compare_groups.py) | The tests (pytest), with a small made-up data set built inside the test file |
+| [`requirements.txt`](requirements.txt) | Python packages needed: pandas, numpy, scipy, matplotlib, pytest |
+
 ## Data
 
 The repository does not include real data, because real patient data must not
@@ -196,3 +210,10 @@ Tests (with `pytest`) check that:
 5. *"Pay attention that there might be more than 2 groups, for example formula
    feeding, breastfeeding, mix, solids only."* I chose to compare all groups
    at once with an ANOVA and then every pair of groups.
+6. *"Yes, it is ready, and you can also upload the README file as it was asked
+   in the assignment."* The AI created this repository, pushed the README
+   first, and then generated `compare_groups.py`, the tests and
+   `requirements.txt` from it. All 28 tests pass. It also ran the program on a
+   larger simulated data set (2,000 genes, 4 feeding groups, some genes made
+   different on purpose, not included in the repository) to check that those
+   genes are found and that the volcano plots look right.

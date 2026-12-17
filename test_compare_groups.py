@@ -1,0 +1,286 @@
+"""Tests for compare_groups.py. Run with:  pytest -v"""
+
+import os
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import compare_groups as cg
+
+# Small made-up data set: 4 feeding groups with 3 babies each.
+GROUPS = {
+    "formula": ["F1", "F2", "F3"],
+    "breastfed": ["B1", "B2", "B3"],
+    "mixed": ["M1", "M2", "M3"],
+    "solids only": ["S1", "S2", "S3"],
+}
+SAMPLES = [s for members in GROUPS.values() for s in members]
+TOTAL = 10_000  # every sample gets the same total, so CPM = count * 100
+
+
+def make_counts():
+    rows = {
+        # same count in every sample
+        "SAME": [100] * 12,
+        # about 4x higher in formula than in all other groups
+        "UP_FORMULA": [400, 420, 380, 100, 105, 95, 98, 102, 100, 101, 99, 100],
+        # no reads at all
+        "ZERO": [0] * 12,
+        # random-looking noise, no real difference
+        "NOISE": [50, 60, 55, 58, 52, 61, 54, 57, 59, 53, 56, 60],
+    }
+    counts = pd.DataFrame(rows, index=SAMPLES).T
+    counts.loc["FILLER"] = TOTAL - counts.sum(axis=0)
+    counts.index.name = "gene"
+    return counts
+
+
+def make_samples():
+    return pd.DataFrame({
+        "sample": SAMPLES,
+        "feeding": [g for g, members in GROUPS.items() for _ in members],
+        "delivery": ["C-section", "vaginal"] * 6,
+    })
+
+
+@pytest.fixture
+def files(tmp_path):
+    """Write the example data to CSV files and return their paths."""
+    counts_path = tmp_path / "counts.csv"
+    samples_path = tmp_path / "samples.csv"
+    make_counts().to_csv(counts_path)
+    make_samples().to_csv(samples_path, index=False)
+    return counts_path, samples_path, tmp_path
+
+
+def run_quietly(files, groups=None, column="feeding"):
+    counts_path, samples_path, tmp_path = files
+    return cg.run(counts_path, samples_path, column, groups, out_dir=tmp_path / "results")
+
+
+def gene_row(table, gene, **match):
+    rows = table[table["gene"] == gene]
+    for column, value in match.items():
+        rows = rows[rows[column] == value]
+    assert len(rows) == 1
+    return rows.iloc[0]
+
+
+# ---------- normalization ----------
+
+def test_cpm_sums_to_one_million():
+    counts = pd.DataFrame({"S1": [10, 30, 60], "S2": [1, 1, 998]})
+    cpm = cg.to_cpm(counts)
+    assert np.allclose(cpm.sum(axis=0), 1_000_000)
+
+
+def test_cpm_values():
+    counts = pd.DataFrame({"S1": [25, 75]})
+    assert list(cg.to_cpm(counts)["S1"]) == [250_000, 750_000]
+
+
+# ---------- ANOVA and pairwise results ----------
+
+def test_same_gene_is_not_significant_or_different(files):
+    anova, pairwise = run_quietly(files)
+    row = gene_row(anova, "SAME")
+    assert row["significant"] == "no"
+    assert (pairwise.loc[pairwise["gene"] == "SAME", "different"] == "no").all()
+    assert (pairwise.loc[pairwise["gene"] == "SAME", "fold_change"] == 1).all()
+
+
+def test_gene_higher_in_one_group(files):
+    anova, pairwise = run_quietly(files)
+    assert gene_row(anova, "UP_FORMULA")["significant"] == "yes"
+
+    with_formula = pairwise[(pairwise["gene"] == "UP_FORMULA")
+                            & (pairwise["group_a"] == "formula")]
+    assert len(with_formula) == 3
+    assert (with_formula["different"] == "yes").all()
+    assert (with_formula["log2_fold_change"] > 0).all()
+
+    without_formula = pairwise[(pairwise["gene"] == "UP_FORMULA")
+                               & (pairwise["group_a"] != "formula")]
+    assert (without_formula["different"] == "no").all()
+
+
+def test_fold_change_sign_when_group_is_second(files):
+    _, pairwise = run_quietly(files, groups=["breastfed", "formula"])
+    row = gene_row(pairwise, "UP_FORMULA")
+    assert row["group_a"] == "breastfed" and row["group_b"] == "formula"
+    assert row["log2_fold_change"] < 0
+    assert row["different"] == "yes"
+
+
+def test_zero_gene_has_no_p_value(files):
+    anova, pairwise = run_quietly(files)
+    row = gene_row(anova, "ZERO")
+    assert np.isnan(row["anova_p_value"])
+    assert row["significant"] == "no"
+    zero_pairs = pairwise[pairwise["gene"] == "ZERO"]
+    assert zero_pairs["p_value"].isna().all()
+    assert (zero_pairs["different"] == "no").all()
+
+
+def test_mean_cpm_columns(files):
+    anova, _ = run_quietly(files)
+    row = gene_row(anova, "UP_FORMULA")
+    assert row["mean_cpm_formula"] == pytest.approx(40_000)  # mean count 400 * 100
+    assert row["mean_cpm_breastfed"] == pytest.approx(10_000)
+
+
+@pytest.mark.parametrize("groups, pairs", [
+    (["formula", "breastfed"], 1),
+    (["formula", "breastfed", "mixed"], 3),
+    (None, 6),  # all 4 groups
+])
+def test_number_of_pairs(files, groups, pairs):
+    _, pairwise = run_quietly(files, groups=groups)
+    assert len(pairwise[["group_a", "group_b"]].drop_duplicates()) == pairs
+
+
+def test_not_different_without_anova_significance():
+    cpm = cg.to_cpm(make_counts())
+    pairwise = cg.pairwise_table(cpm, GROUPS, significant_genes=[])
+    assert (pairwise["different"] == "no").all()
+
+
+def test_groups_option_uses_only_listed_groups(files):
+    anova, pairwise = run_quietly(files, groups=["formula", "mixed"])
+    assert set(pairwise["group_a"]) | set(pairwise["group_b"]) == {"formula", "mixed"}
+    mean_columns = [c for c in anova.columns if c.startswith("mean_cpm_")]
+    assert mean_columns == ["mean_cpm_formula", "mean_cpm_mixed"]
+
+
+def test_other_grouping_column(files):
+    _, pairwise = run_quietly(files, column="delivery")
+    assert set(pairwise["group_a"]) | set(pairwise["group_b"]) == {"C-section", "vaginal"}
+
+
+def test_results_sorted_by_p_value(files):
+    anova, _ = run_quietly(files)
+    p = anova["anova_p_value"].dropna()
+    assert list(p) == sorted(p)
+    assert anova["anova_p_value"].isna().iloc[-1]  # missing p-values go last
+
+
+# ---------- FDR ----------
+
+def test_fdr_never_smaller_than_p_value(files):
+    anova, pairwise = run_quietly(files)
+    ok = anova["anova_p_value"].notna()
+    assert (anova.loc[ok, "anova_fdr"] >= anova.loc[ok, "anova_p_value"]).all()
+    ok = pairwise["p_value"].notna()
+    assert (pairwise.loc[ok, "fdr"] >= pairwise.loc[ok, "p_value"]).all()
+
+
+def test_bh_fdr_known_values():
+    # worked example: p = 0.01, 0.04, 0.03 with n = 3
+    # sorted: 0.01*3/1 = 0.03, 0.03*3/2 = 0.045, 0.04*3/3 = 0.04 -> 0.03, 0.04, 0.04
+    fdr = cg.bh_fdr([0.01, 0.04, 0.03])
+    assert np.allclose(fdr, [0.03, 0.04, 0.04])
+
+
+def test_bh_fdr_keeps_missing_values():
+    fdr = cg.bh_fdr([0.01, np.nan, 0.02])
+    assert np.isnan(fdr[1])
+    assert np.allclose(fdr[[0, 2]], [0.02, 0.02])
+
+
+# ---------- input errors ----------
+
+def write(tmp_path, name, frame, index):
+    path = tmp_path / name
+    frame.to_csv(path, index=index)
+    return path
+
+
+def test_sample_missing_from_counts(files):
+    counts_path, _, tmp_path = files
+    samples = pd.concat([make_samples(), pd.DataFrame(
+        {"sample": ["X1"], "feeding": ["formula"], "delivery": ["vaginal"]})])
+    samples_path = write(tmp_path, "s.csv", samples, index=False)
+    with pytest.raises(cg.InputError, match="missing from the counts file: X1"):
+        cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r")
+
+
+def test_sample_missing_from_samples_file(files):
+    counts_path, _, tmp_path = files
+    samples_path = write(tmp_path, "s.csv", make_samples().iloc[1:], index=False)
+    with pytest.raises(cg.InputError, match="missing from the samples file: F1"):
+        cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r")
+
+
+def test_unknown_grouping_column(files):
+    counts_path, samples_path, tmp_path = files
+    with pytest.raises(cg.InputError, match="grouping column 'age' not found"):
+        cg.run(counts_path, samples_path, "age", out_dir=tmp_path / "r")
+
+
+def test_unknown_group(files):
+    counts_path, samples_path, tmp_path = files
+    with pytest.raises(cg.InputError, match="not found in column 'feeding': juice"):
+        cg.run(counts_path, samples_path, "feeding", ["formula", "juice"],
+               out_dir=tmp_path / "r")
+
+
+def test_fewer_than_two_groups(files):
+    counts_path, samples_path, tmp_path = files
+    with pytest.raises(cg.InputError, match="at least 2 groups"):
+        cg.run(counts_path, samples_path, "feeding", ["formula"], out_dir=tmp_path / "r")
+
+
+def test_group_with_one_sample(files):
+    counts_path, _, tmp_path = files
+    samples = make_samples()
+    samples.loc[samples["sample"] == "M1", "feeding"] = "goat milk"
+    samples_path = write(tmp_path, "s.csv", samples, index=False)
+    with pytest.raises(cg.InputError, match="'goat milk' has 1 sample"):
+        cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r")
+
+
+def test_negative_count(files):
+    _, samples_path, tmp_path = files
+    counts = make_counts()
+    counts.loc["SAME", "F1"] = -5
+    counts_path = write(tmp_path, "c.csv", counts, index=True)
+    with pytest.raises(cg.InputError, match="cannot be negative"):
+        cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r")
+
+
+def test_count_not_a_number(files):
+    _, samples_path, tmp_path = files
+    counts = make_counts().astype(object)
+    counts.loc["SAME", "F1"] = "abc"
+    counts_path = write(tmp_path, "c.csv", counts, index=True)
+    with pytest.raises(cg.InputError, match="must be numbers"):
+        cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r")
+
+
+def test_error_message_from_command_line(files, capsys):
+    counts_path, samples_path, _ = files
+    with pytest.raises(SystemExit) as exit_info:
+        cg.main([str(counts_path), str(samples_path), "--group", "age"])
+    assert "Error: grouping column 'age' not found" in str(exit_info.value)
+
+
+# ---------- output files ----------
+
+def test_output_files_are_created(files):
+    counts_path, samples_path, tmp_path = files
+    out = tmp_path / "out"
+    cg.main([str(counts_path), str(samples_path), "--group", "feeding", "--out", str(out)])
+
+    assert (out / "anova_results.csv").exists()
+    assert (out / "pairwise_results.csv").exists()
+    plots = sorted(os.listdir(out / "plots"))
+    assert len(plots) == 6
+    assert "volcano_formula_vs_solids_only.png" in plots
+
+
+def test_terminal_summary(files, capsys):
+    run_quietly(files)
+    output = capsys.readouterr().out
+    assert "formula vs. breastfed" in output
+    assert "significant in the ANOVA" in output
