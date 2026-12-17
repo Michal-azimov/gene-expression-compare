@@ -1,0 +1,198 @@
+# Gene Expression Group Comparison
+
+A command-line program that compares gene expression between groups of
+babies, using RNA-seq read counts, and finds the genes that differ between
+the groups.
+
+My lab work is on baby stool samples. A common question is whether gene
+expression is different between groups of babies, for example by feeding
+type (formula, breastfed, mixed, solids only) or by delivery mode
+(C-section vs. vaginal birth). This program answers that question for two
+or more groups.
+
+## Input
+
+The program reads two CSV files.
+
+### 1. Counts file (`counts.csv`)
+
+One row per gene and one column per sample, with raw read counts (whole
+numbers). The first column is the gene name.
+
+```
+gene,S01,S02,S03,S04,S05,S06
+GENE_A,120,98,15,22,60,55
+GENE_B,0,3,1,0,2,1
+GENE_C,560,610,590,575,600,580
+```
+
+### 2. Samples file (`samples.csv`)
+
+One row per sample. It must have a `sample` column whose values match the
+column names in the counts file, and one or more grouping columns.
+
+```
+sample,delivery,feeding
+S01,C-section,formula
+S02,C-section,breastfed
+S03,vaginal,mixed
+S04,vaginal,solids only
+S05,vaginal,formula
+S06,C-section,breastfed
+```
+
+When running the program, the user chooses the grouping column (for example
+`feeding`). By default all groups in that column are compared. The user can
+also list only some of the groups (for example only `formula` and
+`breastfed`); samples in other groups are then ignored.
+
+The program stops with a clear error message if:
+
+- a sample in the samples file is missing from the counts file, or the other way around
+- the grouping column, or a group the user listed, does not exist
+- there are fewer than 2 groups to compare
+- a group has fewer than 2 samples (the statistical tests need at least 2 per group)
+- a count is negative or not a number
+
+## What it does
+
+1. **Normalizes** the read counts of each sample to counts per million (CPM):
+   `CPM = count / total counts of the sample × 1,000,000`.
+   This makes samples with different sequencing depth comparable.
+2. **Keeps all genes**, including genes with very few reads.
+3. **All groups at once.** For each gene:
+   - the mean CPM in each group
+   - a **p-value from a one-way ANOVA** on the CPM values of all the groups.
+     It asks: is this gene different in *at least one* group?
+   - an **adjusted p-value** (FDR) using the Benjamini–Hochberg method,
+     because testing thousands of genes gives some p < 0.05 results by chance
+   - the gene is **significant** if the ANOVA p-value is **< 0.05**
+4. **Every pair of groups.** For each pair (for example formula vs. breastfed,
+   formula vs. mixed, ...; 4 groups give 6 pairs) and each gene:
+   - the **fold change** = (mean CPM A + 1) / (mean CPM B + 1).
+     The `+ 1` avoids dividing by zero for genes with no reads in one group.
+   - the **log2 fold change** (positive = higher in group A, negative = higher in group B)
+   - a **p-value** from Welch's t-test on the CPM values of the two groups
+     (Welch's version does not assume the groups have the same variance)
+   - an **FDR** adjusted p-value (Benjamini–Hochberg, within each pair)
+   - the gene is **different** in this pair if **all** of these are true:
+     - it is significant in the ANOVA (step 3)
+     - the fold change is at least **1.5** in either direction
+       (fold change ≥ 1.5 or ≤ 1/1.5)
+     - the pairwise p-value is **< 0.05**
+
+   The pairwise numbers are calculated for all genes so the volcano plots
+   show every gene, but only ANOVA-significant genes can be marked different.
+
+Genes whose values are identical in every sample (for example all zero) get
+no p-value and are never significant or different.
+
+With exactly 2 groups there is only one pair, and the program still runs
+both steps.
+
+## Output
+
+1. **`anova_results.csv`**: one row per gene, sorted by ANOVA p-value
+   (smallest first):
+
+   | Column | Meaning |
+   |---|---|
+   | `gene` | Gene name |
+   | `mean_cpm_<group>` | Mean CPM in each group (one column per group) |
+   | `anova_p_value` | One-way ANOVA p-value |
+   | `anova_fdr` | Benjamini–Hochberg adjusted p-value |
+   | `significant` | `yes` or `no` |
+
+2. **`pairwise_results.csv`**: one row per gene per pair, sorted by pair and
+   then by p-value:
+
+   | Column | Meaning |
+   |---|---|
+   | `gene` | Gene name |
+   | `group_a`, `group_b` | The two groups in this pair |
+   | `mean_cpm_a`, `mean_cpm_b` | Mean CPM in each group |
+   | `fold_change` | (mean A + 1) / (mean B + 1) |
+   | `log2_fold_change` | log2 of the fold change |
+   | `p_value` | Welch's t-test p-value |
+   | `fdr` | Benjamini–Hochberg adjusted p-value |
+   | `different` | `yes` or `no` |
+
+3. **Volcano plots**, one PNG per pair, in a `plots/` folder, named for
+   example `volcano_formula_vs_breastfed.png`. Each plot has the log2 fold
+   change on the x-axis and −log10 p-value on the y-axis. Genes marked
+   different are highlighted in color, with dashed lines at the fold-change
+   and p-value cutoffs. The title names the two groups.
+
+4. A **summary in the terminal**:
+   - how many samples are in each group
+   - how many genes were tested and how many are significant in the ANOVA
+   - a table with one row per pair: how many genes are different, higher in
+     group A, and higher in group B
+
+## How to run
+
+Install the packages once:
+
+```
+pip install -r requirements.txt
+```
+
+Compare all feeding groups:
+
+```
+python compare_groups.py counts.csv samples.csv --group feeding
+```
+
+Compare only some groups:
+
+```
+python compare_groups.py counts.csv samples.csv --group feeding --groups formula breastfed mixed
+```
+
+Optional arguments:
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `--groups` | all groups in the column | Which groups to compare (at least 2). Group names with spaces go in quotes, e.g. `"solids only"` |
+| `--out` | `results` | Folder for the CSV files and the `plots/` folder |
+
+## Data
+
+The repository does not include real data, because real patient data must not
+be put in a public repository. To run the program, use your own counts and
+samples files in the format described above.
+
+## How I will know it works
+
+Tests (with `pytest`) check that:
+
+- CPM values of each sample add up to 1,000,000.
+- A gene with the same counts in all groups is not significant and not different.
+- A gene that is 4× higher in one group than in all others is significant in
+  the ANOVA and different in each pair with that group, with the right sign
+  of the log2 fold change.
+- A gene with all zero counts gets no p-value and is not significant.
+- The number of pairs is right (3 groups → 3 pairs, 4 groups → 6 pairs).
+- A gene that differs in a pair but is not significant in the ANOVA is not
+  marked different.
+- `--groups` uses only the listed groups.
+- The FDR values are never smaller than the p-values.
+- Each input error listed above stops the program with a clear message.
+- Running the program creates both CSV files and one volcano plot per pair.
+
+## Prompts I used
+
+1. I asked the AI for project ideas based on my lab work with baby stool samples.
+2. I chose: *"Idea 3, group comparison: compare two groups of babies, such as
+   C-section vs. vaginal birth or breastfed vs. formula-fed. For each gene,
+   calculate the fold change between the groups and a p-value from a t-test,
+   and list the genes that differ most."*
+3. I decided: RNA-seq read counts as input, the groups are chosen when
+   running, a gene is different at fold change ≥ 1.5 and p < 0.05, output as
+   CSV files and volcano plots, keep all genes, also report FDR, and no
+   example data in the repository.
+4. *"Can you write the README file for me please?"*. The AI wrote this README
+   from my decisions.
+5. *"Pay attention that there might be more than 2 groups, for example formula
+   feeding, breastfeeding, mix, solids only."* I chose to compare all groups
+   at once with an ANOVA and then every pair of groups.
