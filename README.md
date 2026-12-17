@@ -259,7 +259,7 @@ Tests (with `pytest`) check that:
    larger simulated data set (2,000 genes, 4 feeding groups, some genes made
    different on purpose, not included in the repository) to check that those
    genes are found and that the volcano plots look right.
-7. *"Iterate for me please."* The AI suggested four improvements and I chose
+7. The AI suggested four improvements and I chose
    two:
    - list the top different genes for each pair in the terminal, because my
      original idea was to "list the genes that differ most", and the summary
