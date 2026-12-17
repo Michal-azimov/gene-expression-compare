@@ -251,8 +251,7 @@ Tests (with `pytest`) check that:
 5. *"Pay attention that there might be more than 2 groups, for example formula
    feeding, breastfeeding, mix, solids only."* I chose to compare all groups
    at once with an ANOVA and then every pair of groups.
-6. *"Yes, it is ready, and you can also upload the README file as it was asked
-   in the assignment."* The AI created this repository, pushed the README
+6. The AI created this repository, pushed the README
    first, and then generated `compare_groups.py`, the tests and
    `requirements.txt` from it. All 28 tests pass. It also ran the program on a
    larger simulated data set (2,000 genes, 4 feeding groups, some genes made
