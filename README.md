@@ -247,8 +247,7 @@ Tests (with `pytest`) check that:
    running, a gene is different at fold change ≥ 1.5 and p < 0.05, output as
    CSV files and volcano plots, keep all genes, also report FDR, and no
    example data in the repository.
-4. *"Can you write the README file for me please?"*. The AI wrote this README
-   from my decisions.
+4. i wrote README file and asked the AI to review it.
 5. *"Pay attention that there might be more than 2 groups, for example formula
    feeding, breastfeeding, mix, solids only."* I chose to compare all groups
    at once with an ANOVA and then every pair of groups.
