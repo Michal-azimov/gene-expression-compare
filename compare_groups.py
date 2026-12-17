@@ -3,6 +3,7 @@
 Usage:
     python compare_groups.py counts.csv samples.csv --group feeding
     python compare_groups.py counts.csv samples.csv --group feeding --groups formula breastfed
+    python compare_groups.py counts.csv samples.csv --group feeding --fc 2 --p 0.05 --use-fdr
 
 See README.md for the input format, the statistics and the output files.
 """
@@ -124,8 +125,11 @@ def _is_constant(values):
     return np.all(values == values[0])
 
 
-def anova_table(cpm, groups):
-    """One-way ANOVA per gene across all groups."""
+def anova_table(cpm, groups, p_cutoff=P_VALUE_CUTOFF, use_fdr=False):
+    """One-way ANOVA per gene across all groups.
+
+    A gene is significant if its p-value (or its FDR, with use_fdr) is below p_cutoff.
+    """
     rows = []
     for gene, values in cpm.iterrows():
         row = {"gene": gene}
@@ -142,12 +146,19 @@ def anova_table(cpm, groups):
 
     table = pd.DataFrame(rows)
     table["anova_fdr"] = bh_fdr(table["anova_p_value"])
-    table["significant"] = np.where(table["anova_p_value"] < P_VALUE_CUTOFF, "yes", "no")
+    tested = table["anova_fdr"] if use_fdr else table["anova_p_value"]
+    table["significant"] = np.where(tested < p_cutoff, "yes", "no")
     return table.sort_values("anova_p_value", na_position="last").reset_index(drop=True)
 
 
-def pairwise_table(cpm, groups, significant_genes):
-    """Fold change and Welch's t-test per gene for every pair of groups."""
+def pairwise_table(cpm, groups, significant_genes, fc_cutoff=FOLD_CHANGE_CUTOFF,
+                   p_cutoff=P_VALUE_CUTOFF, use_fdr=False):
+    """Fold change and Welch's t-test per gene for every pair of groups.
+
+    A gene is different in a pair if it is in significant_genes, its fold change
+    is at least fc_cutoff in either direction, and its p-value (or its FDR,
+    with use_fdr) is below p_cutoff.
+    """
     significant_genes = set(significant_genes)
     tables = []
     for group_a, group_b in itertools.combinations(groups, 2):
@@ -174,10 +185,11 @@ def pairwise_table(cpm, groups, significant_genes):
             })
         pair = pd.DataFrame(rows)
         pair["fdr"] = bh_fdr(pair["p_value"])
-        big_change = (pair["fold_change"] >= FOLD_CHANGE_CUTOFF) | (
-            pair["fold_change"] <= 1 / FOLD_CHANGE_CUTOFF)
+        big_change = (pair["fold_change"] >= fc_cutoff) | (
+            pair["fold_change"] <= 1 / fc_cutoff)
+        tested = pair["fdr"] if use_fdr else pair["p_value"]
         is_different = (pair["gene"].isin(significant_genes) & big_change
-                        & (pair["p_value"] < P_VALUE_CUTOFF))
+                        & (tested < p_cutoff))
         pair["different"] = np.where(is_different, "yes", "no")
         tables.append(pair.sort_values("p_value", na_position="last"))
     return pd.concat(tables, ignore_index=True)
@@ -190,12 +202,18 @@ def safe_name(text):
     return re.sub(r"[^A-Za-z0-9_-]+", "_", text).strip("_")
 
 
-def volcano_plot(pair, group_a, group_b, path):
-    """Save a volcano plot of one pair of groups."""
-    data = pair.dropna(subset=["p_value"])
+def volcano_plot(pair, group_a, group_b, path, fc_cutoff=FOLD_CHANGE_CUTOFF,
+                 p_cutoff=P_VALUE_CUTOFF, use_fdr=False):
+    """Save a volcano plot of one pair of groups.
+
+    The y-axis shows the p-value, or the FDR with use_fdr, so the dashed line
+    matches the cutoff that was used.
+    """
+    column = "fdr" if use_fdr else "p_value"
+    data = pair.dropna(subset=[column])
     x = data["log2_fold_change"]
     # p-values of exactly 0 would give infinity, so cap them at the smallest float
-    y = -np.log10(data["p_value"].clip(lower=np.finfo(float).tiny))
+    y = -np.log10(data[column].clip(lower=np.finfo(float).tiny))
     different = data["different"] == "yes"
 
     fig, ax = plt.subplots(figsize=(7, 5))
@@ -205,13 +223,13 @@ def volcano_plot(pair, group_a, group_b, path):
     ax.scatter(x[up], y[up], s=14, color="tab:red", label=f"higher in {group_a}")
     ax.scatter(x[down], y[down], s=14, color="tab:blue", label=f"higher in {group_b}")
 
-    cutoff = np.log2(FOLD_CHANGE_CUTOFF)
+    cutoff = np.log2(fc_cutoff)
     ax.axvline(cutoff, color="gray", linestyle="--", linewidth=0.8)
     ax.axvline(-cutoff, color="gray", linestyle="--", linewidth=0.8)
-    ax.axhline(-np.log10(P_VALUE_CUTOFF), color="gray", linestyle="--", linewidth=0.8)
+    ax.axhline(-np.log10(p_cutoff), color="gray", linestyle="--", linewidth=0.8)
 
     ax.set_xlabel(f"log2 fold change ({group_a} / {group_b})")
-    ax.set_ylabel("-log10 p-value")
+    ax.set_ylabel("-log10 FDR" if use_fdr else "-log10 p-value")
     ax.set_title(f"{group_a} vs. {group_b}")
     ax.legend(loc="upper left", fontsize=8)
     fig.tight_layout()
@@ -219,34 +237,70 @@ def volcano_plot(pair, group_a, group_b, path):
     plt.close(fig)
 
 
-def print_summary(groups, anova, pairwise):
-    print("Samples per group:")
+def top_genes(pair, top):
+    """The top different genes of one pair, smallest p-value first."""
+    different = pair[pair["different"] == "yes"]
+    return different.sort_values("p_value").head(top)
+
+
+def print_summary(groups, anova, pairwise, fc_cutoff=FOLD_CHANGE_CUTOFF,
+                  p_cutoff=P_VALUE_CUTOFF, use_fdr=False, top=10):
+    measure = "FDR" if use_fdr else "p"
+    print(f"Cutoffs: fold change >= {fc_cutoff} (either direction), {measure} < {p_cutoff}")
+
+    print("\nSamples per group:")
     for group, members in groups.items():
         print(f"  {group:<20}{len(members):>4}")
 
     tested = anova["anova_p_value"].notna().sum()
     significant = (anova["significant"] == "yes").sum()
     print(f"\nGenes: {len(anova)} total, {tested} tested, "
-          f"{significant} significant in the ANOVA (p < {P_VALUE_CUTOFF})")
+          f"{significant} significant in the ANOVA ({measure} < {p_cutoff})")
 
+    pairs = list(pairwise.groupby(["group_a", "group_b"], sort=False))
     print(f"\n{'pair':<40}{'different':>10}{'higher A':>10}{'higher B':>10}")
-    for (group_a, group_b), pair in pairwise.groupby(["group_a", "group_b"], sort=False):
+    for (group_a, group_b), pair in pairs:
         different = pair["different"] == "yes"
         up = (different & (pair["log2_fold_change"] > 0)).sum()
         down = (different & (pair["log2_fold_change"] < 0)).sum()
         print(f"{group_a + ' vs. ' + group_b:<40}{different.sum():>10}{up:>10}{down:>10}")
 
+    if top == 0:
+        return
+    for (group_a, group_b), pair in pairs:
+        best = top_genes(pair, top)
+        print(f"\nTop {top} different genes: {group_a} vs. {group_b}")
+        if best.empty:
+            print("  (none)")
+            continue
+        print(f"  {'gene':<20}{'fold change':>12}{'log2 FC':>9}{'p-value':>11}{'FDR':>11}  higher in")
+        for _, row in best.iterrows():
+            higher = group_a if row["log2_fold_change"] > 0 else group_b
+            print(f"  {row['gene']:<20}{row['fold_change']:>12.2f}{row['log2_fold_change']:>9.2f}"
+                  f"{row['p_value']:>11.2e}{row['fdr']:>11.2e}  {higher}")
 
-def run(counts_path, samples_path, group_column, groups=None, out_dir="results"):
+
+def check_options(fc_cutoff, p_cutoff, top):
+    if fc_cutoff <= 1:
+        raise InputError("--fc must be greater than 1")
+    if not 0 < p_cutoff <= 1:
+        raise InputError("--p must be between 0 and 1")
+    if top < 0:
+        raise InputError("--top cannot be negative")
+
+
+def run(counts_path, samples_path, group_column, groups=None, out_dir="results",
+        fc_cutoff=FOLD_CHANGE_CUTOFF, p_cutoff=P_VALUE_CUTOFF, use_fdr=False, top=10):
     """Run the whole analysis and write the output files. Returns the two tables."""
+    check_options(fc_cutoff, p_cutoff, top)
     counts = load_counts(counts_path)
     samples = load_samples(samples_path)
     selected = select_groups(counts, samples, group_column, groups)
 
     cpm = to_cpm(counts)
-    anova = anova_table(cpm, selected)
+    anova = anova_table(cpm, selected, p_cutoff, use_fdr)
     significant = anova.loc[anova["significant"] == "yes", "gene"]
-    pairwise = pairwise_table(cpm, selected, significant)
+    pairwise = pairwise_table(cpm, selected, significant, fc_cutoff, p_cutoff, use_fdr)
 
     plots_dir = os.path.join(out_dir, "plots")
     os.makedirs(plots_dir, exist_ok=True)
@@ -254,9 +308,10 @@ def run(counts_path, samples_path, group_column, groups=None, out_dir="results")
     pairwise.to_csv(os.path.join(out_dir, "pairwise_results.csv"), index=False)
     for (group_a, group_b), pair in pairwise.groupby(["group_a", "group_b"], sort=False):
         name = f"volcano_{safe_name(group_a)}_vs_{safe_name(group_b)}.png"
-        volcano_plot(pair, group_a, group_b, os.path.join(plots_dir, name))
+        volcano_plot(pair, group_a, group_b, os.path.join(plots_dir, name),
+                     fc_cutoff, p_cutoff, use_fdr)
 
-    print_summary(selected, anova, pairwise)
+    print_summary(selected, anova, pairwise, fc_cutoff, p_cutoff, use_fdr, top)
     print(f"\nResults saved in {out_dir}/")
     return anova, pairwise
 
@@ -269,10 +324,19 @@ def main(argv=None):
     parser.add_argument("--group", required=True, help="grouping column in the samples file")
     parser.add_argument("--groups", nargs="+", help="groups to compare (default: all)")
     parser.add_argument("--out", default="results", help="output folder (default: results)")
+    parser.add_argument("--fc", type=float, default=FOLD_CHANGE_CUTOFF,
+                        help=f"fold-change cutoff, either direction (default: {FOLD_CHANGE_CUTOFF})")
+    parser.add_argument("--p", type=float, default=P_VALUE_CUTOFF,
+                        help=f"p-value cutoff (default: {P_VALUE_CUTOFF})")
+    parser.add_argument("--use-fdr", action="store_true",
+                        help="apply the --p cutoff to the FDR instead of the p-value")
+    parser.add_argument("--top", type=int, default=10,
+                        help="how many top genes to list per pair (default: 10, 0 = none)")
     args = parser.parse_args(argv)
 
     try:
-        run(args.counts, args.samples, args.group, args.groups, args.out)
+        run(args.counts, args.samples, args.group, args.groups, args.out,
+            args.fc, args.p, args.use_fdr, args.top)
     except (InputError, FileNotFoundError) as error:
         sys.exit(f"Error: {error}")
 

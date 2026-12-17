@@ -265,6 +265,93 @@ def test_error_message_from_command_line(files, capsys):
     assert "Error: grouping column 'age' not found" in str(exit_info.value)
 
 
+# ---------- cutoff options ----------
+
+def test_fold_change_cutoff(files):
+    # UP_FORMULA is about 4x higher, so it is different at --fc 2 but not at --fc 5
+    _, pairwise = run_quietly(files, groups=["formula", "breastfed"])
+    assert gene_row(pairwise, "UP_FORMULA")["different"] == "yes"
+    counts_path, samples_path, tmp_path = files
+    _, pairwise = cg.run(counts_path, samples_path, "feeding", ["formula", "breastfed"],
+                         out_dir=tmp_path / "r", fc_cutoff=5)
+    assert gene_row(pairwise, "UP_FORMULA")["different"] == "no"
+
+
+def test_p_value_cutoff(files):
+    counts_path, samples_path, tmp_path = files
+    anova, pairwise = cg.run(counts_path, samples_path, "feeding",
+                             out_dir=tmp_path / "r", p_cutoff=1e-30)
+    assert (anova["significant"] == "no").all()
+    assert (pairwise["different"] == "no").all()
+
+
+def test_use_fdr(files):
+    counts_path, samples_path, tmp_path = files
+    anova, pairwise = cg.run(counts_path, samples_path, "feeding",
+                             out_dir=tmp_path / "r", use_fdr=True)
+    expected = np.where(anova["anova_fdr"] < 0.05, "yes", "no")
+    assert list(anova["significant"]) == list(expected)
+    different = pairwise[pairwise["different"] == "yes"]
+    assert (different["fdr"] < 0.05).all()
+
+
+def test_use_fdr_is_stricter():
+    # p = 0.04 passes the plain p < 0.05 cutoff, but its FDR does not
+    fdr = cg.bh_fdr([0.04, 0.5, 0.9])
+    assert fdr[0] > 0.05  # 0.04 * 3 / 1 = 0.12, so not significant with --use-fdr
+
+
+@pytest.mark.parametrize("option, message", [
+    ({"fc_cutoff": 1}, "--fc must be greater than 1"),
+    ({"fc_cutoff": 0.5}, "--fc must be greater than 1"),
+    ({"p_cutoff": 0}, "--p must be between 0 and 1"),
+    ({"p_cutoff": 1.5}, "--p must be between 0 and 1"),
+    ({"top": -1}, "--top cannot be negative"),
+])
+def test_invalid_options(files, option, message):
+    counts_path, samples_path, tmp_path = files
+    with pytest.raises(cg.InputError, match=message):
+        cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r", **option)
+
+
+def test_options_from_command_line(files, capsys):
+    counts_path, samples_path, tmp_path = files
+    cg.main([str(counts_path), str(samples_path), "--group", "feeding",
+             "--fc", "2", "--p", "0.01", "--use-fdr", "--out", str(tmp_path / "r")])
+    assert "fold change >= 2.0 (either direction), FDR < 0.01" in capsys.readouterr().out
+
+
+# ---------- top genes ----------
+
+def test_top_genes_are_listed(files, capsys):
+    run_quietly(files, groups=["formula", "breastfed"])
+    output = capsys.readouterr().out
+    assert "Top 10 different genes: formula vs. breastfed" in output
+    top_section = output.split("Top 10 different genes")[1]
+    assert "UP_FORMULA" in top_section
+    assert "formula" in top_section.split("UP_FORMULA")[1].splitlines()[0]  # higher in formula
+
+
+def test_top_genes_none_found(files, capsys):
+    run_quietly(files, groups=["breastfed", "mixed"])
+    assert "(none)" in capsys.readouterr().out
+
+
+def test_top_zero_hides_the_lists(files, capsys):
+    counts_path, samples_path, tmp_path = files
+    cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r", top=0)
+    assert "Top" not in capsys.readouterr().out
+
+
+def test_top_genes_limit_and_order():
+    pair = pd.DataFrame({
+        "gene": ["G1", "G2", "G3", "G4"],
+        "p_value": [0.03, 0.001, 0.2, 0.01],
+        "different": ["yes", "yes", "no", "yes"],
+    })
+    assert list(cg.top_genes(pair, 2)["gene"]) == ["G2", "G4"]
+
+
 # ---------- output files ----------
 
 def test_output_files_are_created(files):

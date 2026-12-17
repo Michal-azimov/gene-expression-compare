@@ -67,6 +67,8 @@ The program stops with a clear error message if:
    - an **adjusted p-value** (FDR) using the Benjamini–Hochberg method,
      because testing thousands of genes gives some p < 0.05 results by chance
    - the gene is **significant** if the ANOVA p-value is **< 0.05**
+     (both the cutoff and p-value vs. FDR can be changed, see
+     [Cutoff options](#cutoff-options))
 4. **Every pair of groups.** For each pair (for example formula vs. breastfed,
    formula vs. mixed, ...; 4 groups give 6 pairs) and each gene:
    - the **fold change** = (mean CPM A + 1) / (mean CPM B + 1).
@@ -83,6 +85,17 @@ The program stops with a clear error message if:
 
    The pairwise numbers are calculated for all genes so the volcano plots
    show every gene, but only ANOVA-significant genes can be marked different.
+
+### Cutoff options
+
+The default cutoffs are fold change ≥ 1.5 and p < 0.05. They can be changed
+when running the program:
+
+- `--fc 2` uses a fold change of at least 2 (either direction) instead of 1.5.
+- `--p 0.01` uses 0.01 instead of 0.05.
+- `--use-fdr` applies the p cutoff to the **FDR** instead of the plain
+  p-value, in both the ANOVA and the pairwise step. This is stricter and
+  gives fewer false positives when testing thousands of genes.
 
 Genes whose values are identical in every sample (for example all zero) get
 no p-value and are never significant or different.
@@ -119,15 +132,29 @@ both steps.
 
 3. **Volcano plots**, one PNG per pair, in a `plots/` folder, named for
    example `volcano_formula_vs_breastfed.png`. Each plot has the log2 fold
-   change on the x-axis and −log10 p-value on the y-axis. Genes marked
-   different are highlighted in color, with dashed lines at the fold-change
-   and p-value cutoffs. The title names the two groups.
+   change on the x-axis and −log10 p-value on the y-axis (−log10 FDR with
+   `--use-fdr`). Genes marked different are highlighted in color, with dashed
+   lines at the fold-change and p-value cutoffs. The title names the two groups.
 
 4. A **summary in the terminal**:
+   - the cutoffs that were used
    - how many samples are in each group
    - how many genes were tested and how many are significant in the ANOVA
    - a table with one row per pair: how many genes are different, higher in
      group A, and higher in group B
+   - for each pair, the **top 10 different genes** (smallest p-value first),
+     with fold change, log2 fold change, p-value, FDR and the group where the
+     gene is higher. Use `--top` to list a different number.
+
+   Example (made-up data):
+
+   ```
+   Top 5 different genes: formula vs. breastfed
+     gene                 fold change  log2 FC    p-value        FDR  higher in
+     GENE0030                    0.26    -1.94   2.41e-20   4.82e-17  breastfed
+     GENE0033                    0.27    -1.90   3.09e-16   2.43e-13  breastfed
+     GENE0034                    0.28    -1.86   3.64e-16   2.43e-13  breastfed
+   ```
 
 ## How to run
 
@@ -149,12 +176,22 @@ Compare only some groups:
 python compare_groups.py counts.csv samples.csv --group feeding --groups formula breastfed mixed
 ```
 
+Stricter cutoffs: fold change ≥ 2 and FDR < 0.05:
+
+```
+python compare_groups.py counts.csv samples.csv --group feeding --fc 2 --use-fdr
+```
+
 Optional arguments:
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `--groups` | all groups in the column | Which groups to compare (at least 2). Group names with spaces go in quotes, e.g. `"solids only"` |
 | `--out` | `results` | Folder for the CSV files and the `plots/` folder |
+| `--fc` | `1.5` | Fold-change cutoff, in either direction. Must be greater than 1 |
+| `--p` | `0.05` | p-value cutoff. Must be between 0 and 1 |
+| `--use-fdr` | off | Apply the `--p` cutoff to the FDR instead of the p-value |
+| `--top` | `10` | How many top different genes to list for each pair (`0` = none) |
 
 Run the tests:
 
@@ -193,6 +230,11 @@ Tests (with `pytest`) check that:
 - The FDR values are never smaller than the p-values.
 - Each input error listed above stops the program with a clear message.
 - Running the program creates both CSV files and one volcano plot per pair.
+- `--fc`, `--p` and `--use-fdr` change which genes are significant and
+  different, and invalid values stop the program with a clear message.
+- The top-genes list shows the different genes with the smallest p-values
+  first, the right "higher in" group, `(none)` when no gene is different,
+  and nothing with `--top 0`.
 
 ## Prompts I used
 
@@ -217,3 +259,12 @@ Tests (with `pytest`) check that:
    larger simulated data set (2,000 genes, 4 feeding groups, some genes made
    different on purpose, not included in the repository) to check that those
    genes are found and that the volcano plots look right.
+7. *"Iterate for me please."* The AI suggested four improvements and I chose
+   two:
+   - list the top different genes for each pair in the terminal, because my
+     original idea was to "list the genes that differ most", and the summary
+     only counted them
+   - make the cutoffs options (`--fc`, `--p`, `--use-fdr`), keeping my values
+     (1.5 and 0.05) as the defaults
+
+   The AI added both, with tests (now 42, all passing), and updated this README.
