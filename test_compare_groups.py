@@ -398,3 +398,66 @@ def test_example_files(tmp_path, column, pair, genes):
     different = set(rows.loc[rows["different"] == "yes", "gene"])
     # the genes that were made different on purpose (see README)
     assert {f"GENE{i:03d}" for i in genes} <= different
+
+
+# ---------- repeated gene names ----------
+
+def test_repeated_gene_names_are_numbered(tmp_path, capsys):
+    path = tmp_path / "c.csv"
+    path.write_text("gene,S1\nA,1\nB,2\nA,3\nA,4\n")
+    counts = cg.load_counts(path)
+    assert counts["S1"].to_dict() == {"A": 1, "B": 2, "A (2)": 3, "A (3)": 4}
+    assert "1 gene name(s) appear more than once: A." in capsys.readouterr().err
+
+
+def test_repeated_gene_does_not_borrow_significance(files):
+    _, samples_path, tmp_path = files
+    counts = make_counts()
+    high = counts.index[(counts[GROUPS["formula"]].mean(axis=1)
+                         > 3 * counts[GROUPS["mixed"]].mean(axis=1))][0]
+    counts = pd.concat([counts, counts.loc[["SAME"]].rename(index={"SAME": high})])
+    counts_path = write(tmp_path, "c.csv", counts, index=True)
+    anova, _ = cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r")
+    assert gene_row(anova, high)["significant"] == "yes"
+    assert gene_row(anova, f"{high} (2)")["significant"] == "no"
+
+
+# ---------- heatmap ----------
+
+def example_heatmap(tmp_path, limit=30):
+    example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "example")
+    counts = cg.load_counts(os.path.join(example, "counts.csv"))
+    samples = cg.load_samples(os.path.join(example, "samples.csv"))
+    groups = cg.select_groups(counts, samples, "feeding")
+    cpm = cg.to_cpm(counts)
+    anova = cg.anova_table(cpm, groups)
+    significant = anova.loc[anova["significant"] == "yes", "gene"]
+    pairwise = cg.pairwise_table(cpm, groups, significant)
+    return cg.heatmap_table(cpm, groups, anova, pairwise, limit), groups
+
+
+def test_heatmap_table(tmp_path):
+    table, groups = example_heatmap(tmp_path)
+    assert list(table.columns) == [s for members in groups.values() for s in members]
+    assert len(table) == 30
+    assert np.allclose(table.mean(axis=1), 0)
+    assert np.allclose(table.std(axis=1), 1)
+    # genes made higher in formula come before the ones made higher in breastfed
+    order = list(table.index)
+    assert order.index("GENE001") < order.index("GENE011")
+
+
+def test_heatmap_limit(tmp_path):
+    table, _ = example_heatmap(tmp_path, limit=5)
+    assert len(table) == 5
+
+
+def test_heatmap_file(files, capsys):
+    counts_path, samples_path, tmp_path = files
+    out = tmp_path / "r"
+    cg.run(counts_path, samples_path, "feeding", out_dir=out)
+    assert (out / "heatmap.png").exists()
+    # no gene passes this cutoff, so the old heatmap must not stay
+    cg.run(counts_path, samples_path, "feeding", out_dir=out, fc_cutoff=1000)
+    assert not (out / "heatmap.png").exists()
+    assert "No heatmap" in capsys.readouterr().out

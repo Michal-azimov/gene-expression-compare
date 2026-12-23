@@ -25,6 +25,7 @@ from scipy import stats
 
 FOLD_CHANGE_CUTOFF = 1.5
 P_VALUE_CUTOFF = 0.05
+HEATMAP_GENES = 30  # at most this many genes in the heatmap
 PSEUDOCOUNT = 1  # added to mean CPM so genes with no reads do not divide by zero
 
 
@@ -43,7 +44,27 @@ def load_counts(path):
         raise InputError(f"{path}: all counts must be numbers")
     if (numeric < 0).any().any():
         raise InputError(f"{path}: counts cannot be negative")
+    numeric.index = unique_names(numeric.index)
     return numeric
+
+
+def unique_names(genes):
+    """Number the repeats of a gene name (GENE, GENE (2), ...) and print a warning.
+
+    The results are looked up by gene name, so two rows must not share one.
+    """
+    repeated = genes[genes.duplicated()].unique()
+    if len(repeated) == 0:
+        return genes
+    shown = ", ".join(repeated[:5]) + (", ..." if len(repeated) > 5 else "")
+    print(f"Warning: {len(repeated)} gene name(s) appear more than once: {shown}. "
+          "The repeats are numbered, for example 'GENE (2)'.", file=sys.stderr)
+    seen = {}
+    names = []
+    for gene in genes:
+        seen[gene] = seen.get(gene, 0) + 1
+        names.append(gene if seen[gene] == 1 else f"{gene} ({seen[gene]})")
+    return pd.Index(names, name=genes.name)
 
 
 def load_samples(path):
@@ -242,6 +263,45 @@ def volcano_plot(pair, group_a, group_b, path, fc_cutoff=FOLD_CHANGE_CUTOFF,
     plt.close(fig)
 
 
+def heatmap_table(cpm, groups, anova, pairwise, limit=HEATMAP_GENES):
+    """Values for the heatmap: one row per gene, one column per sample.
+
+    Takes the genes that are different in at least one pair, smallest ANOVA
+    p-value first. Each value is a z-score: how far log2(CPM + 1) of the sample
+    is from the mean of that gene, in standard deviations. The genes are
+    ordered by the group where they are highest, so each group forms a block.
+    """
+    different = set(pairwise.loc[pairwise["different"] == "yes", "gene"])
+    genes = [gene for gene in anova["gene"] if gene in different][:limit]
+    samples = [sample for members in groups.values() for sample in members]
+    logs = np.log2(cpm.loc[genes, samples] + 1)
+    z = logs.sub(logs.mean(axis=1), axis=0).div(logs.std(axis=1), axis=0)
+    means = np.array([z[members].mean(axis=1) for members in groups.values()])
+    return z.iloc[np.argsort(means.argmax(axis=0), kind="stable")]
+
+
+def heatmap_plot(table, groups, path):
+    """Save a heatmap of the table made by heatmap_table()."""
+    rows, columns = table.shape
+    fig, ax = plt.subplots(figsize=(max(6, 2.5 + 0.3 * columns), 2 + 0.22 * rows),
+                           layout="constrained")
+    image = ax.imshow(table, aspect="auto", cmap="RdBu_r", vmin=-2.5, vmax=2.5,
+                      interpolation="nearest")
+    ax.set_xticks(range(columns), table.columns, rotation=90, fontsize=7)
+    ax.set_yticks(range(rows), table.index, fontsize=7)
+    start = 0
+    for group, members in groups.items():
+        if start:
+            ax.axvline(start - 0.5, color="black", linewidth=1.2)
+        ax.text(start + (len(members) - 1) / 2, -0.8, group.replace(" ", "\n"),
+                ha="center", va="bottom", fontsize=9)
+        start += len(members)
+    fig.suptitle(f"Top {rows} different genes")
+    fig.colorbar(image, ax=ax, shrink=0.6, label="z-score of log2(CPM + 1)")
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
 def top_genes(pair, top):
     """The top different genes of one pair, smallest p-value first."""
     different = pair[pair["different"] == "yes"]
@@ -316,7 +376,16 @@ def run(counts_path, samples_path, group_column, groups=None, out_dir="results",
         volcano_plot(pair, group_a, group_b, os.path.join(plots_dir, name),
                      fc_cutoff, p_cutoff, use_fdr)
 
+    heatmap_path = os.path.join(out_dir, "heatmap.png")
+    table = heatmap_table(cpm, selected, anova, pairwise)
+    if len(table):
+        heatmap_plot(table, selected, heatmap_path)
+    elif os.path.exists(heatmap_path):
+        os.remove(heatmap_path)  # from an earlier run, it does not fit these results
+
     print_summary(selected, anova, pairwise, fc_cutoff, p_cutoff, use_fdr, top)
+    if table.empty:
+        print("\nNo heatmap, because no gene is different.")
     print(f"\nResults saved in {out_dir}/")
     return anova, pairwise
 

@@ -55,6 +55,10 @@ The program stops with a clear error message if:
 - a group has fewer than 2 samples (the statistical tests need at least 2 per group)
 - a count is negative or not a number
 
+If a gene name appears more than once in the counts file, the program prints a
+warning and numbers the repeats (`GENE`, `GENE (2)`, ...), so that each row is
+tested separately.
+
 ## What it does
 
 1. **Normalizes** the read counts of each sample to counts per million (CPM):
@@ -137,7 +141,17 @@ both steps.
    `--use-fdr`). Genes marked different are highlighted in color, with dashed
    lines at the fold-change and p-value cutoffs. The title names the two groups.
 
-4. A **summary in the terminal**:
+4. **Heatmap** (`heatmap.png`): up to 30 genes that are different in at least
+   one pair (smallest ANOVA p-value first), one row per gene and one column per
+   sample. Red means the gene is higher in this sample than its own average, and
+   blue means lower (z-score of log2(CPM + 1)). Genes that are highest in the
+   same group are placed together. It is not made if no gene is different.
+
+   The heatmap of the example files, by feeding group:
+
+   ![Heatmap of the top 30 different genes in the example data](example/heatmap.png)
+
+5. A **summary in the terminal**:
    - the cutoffs that were used
    - how many samples are in each group
    - how many genes were tested and how many are significant in the ANOVA
@@ -171,7 +185,7 @@ pip install -r requirements.txt
 python compare_groups.py example/counts.csv example/samples.csv --group feeding
 ```
 
-This prints the summary and saves the tables and volcano plots in `results/`.
+This prints the summary and saves the tables, volcano plots and heatmap in `results/`.
 Use `--group delivery` to compare C-section with vaginal birth instead.
 
 With your own files, compare all feeding groups:
@@ -216,6 +230,7 @@ pytest -v
 | [`compare_groups.py`](compare_groups.py) | The program |
 | [`test_compare_groups.py`](test_compare_groups.py) | The tests (pytest), with a small made-up data set built inside the test file |
 | [`example/counts.csv`](example/counts.csv), [`example/samples.csv`](example/samples.csv) | Example input files with simulated data |
+| [`example/heatmap.png`](example/heatmap.png) | The heatmap made from the example files |
 | [`requirements.txt`](requirements.txt) | Python packages needed: pandas, numpy, scipy, matplotlib, pytest |
 
 ## Data
@@ -260,6 +275,9 @@ Tests (with `pytest`) check that:
 - `--fc`, `--p` and `--use-fdr` change which genes are significant and
   different, and invalid values stop the program with a clear message.
 - The files in `example/` run, and the genes made different on purpose are found.
+- Repeated gene names are numbered and do not share their results.
+- The heatmap has the right samples and genes, and an old heatmap is removed
+  when no gene is different.
 - The top-genes list shows the different genes with the smallest p-values
   first, the right "higher in" group, `(none)` when no gene is different,
   and nothing with `--top 0`.
@@ -305,3 +323,5 @@ Tests (with `pytest`) check that:
    that a sample listed twice in the samples file was counted twice, with no
    warning. I asked the AI to answer and fix it. The program now stops with an
    error, using the check suggested in the issue, and tests cover it.
+10. For the day 9 assignment I asked the AI to continue building the project. It
+    added the heatmap and the handling of repeated gene names, with tests.
