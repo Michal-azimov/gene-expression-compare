@@ -371,3 +371,20 @@ def test_terminal_summary(files, capsys):
     output = capsys.readouterr().out
     assert "formula vs. breastfed" in output
     assert "significant in the ANOVA" in output
+
+
+# ---------- example files ----------
+
+@pytest.mark.parametrize("column, pair, genes", [
+    ("feeding", ("formula", "breastfed"), range(1, 21)),
+    ("delivery", ("C-section", "vaginal"), range(31, 41)),
+])
+def test_example_files(tmp_path, column, pair, genes):
+    example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "example")
+    _, pairwise = cg.run(os.path.join(example, "counts.csv"),
+                         os.path.join(example, "samples.csv"),
+                         column, out_dir=str(tmp_path / "out"))
+    rows = pairwise[(pairwise["group_a"] == pair[0]) & (pairwise["group_b"] == pair[1])]
+    different = set(rows.loc[rows["different"] == "yes", "gene"])
+    # the genes that were made different on purpose (see README)
+    assert {f"GENE{i:03d}" for i in genes} <= different

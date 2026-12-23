@@ -36,7 +36,7 @@ sample,delivery,feeding
 S01,C-section,formula
 S02,C-section,breastfed
 S03,vaginal,mixed
-S04,vaginal,solids only
+S04,vaginal,mixed
 S05,vaginal,formula
 S06,C-section,breastfed
 ```
@@ -164,7 +164,16 @@ Install the packages once:
 pip install -r requirements.txt
 ```
 
-Compare all feeding groups:
+**Try it with the example files** (simulated data, see [Data](#data)):
+
+```
+python compare_groups.py example/counts.csv example/samples.csv --group feeding
+```
+
+This prints the summary and saves the tables and volcano plots in `results/`.
+Use `--group delivery` to compare C-section with vaginal birth instead.
+
+With your own files, compare all feeding groups:
 
 ```
 python compare_groups.py counts.csv samples.csv --group feeding
@@ -205,13 +214,30 @@ pytest -v
 |---|---|
 | [`compare_groups.py`](compare_groups.py) | The program |
 | [`test_compare_groups.py`](test_compare_groups.py) | The tests (pytest), with a small made-up data set built inside the test file |
+| [`example/counts.csv`](example/counts.csv), [`example/samples.csv`](example/samples.csv) | Example input files with simulated data |
 | [`requirements.txt`](requirements.txt) | Python packages needed: pandas, numpy, scipy, matplotlib, pytest |
 
 ## Data
 
 The repository does not include real data, because real patient data must not
-be put in a public repository. To run the program, use your own counts and
+be put in a public repository. To analyze real data, use your own counts and
 samples files in the format described above.
+
+The files in [`example/`](example/) are **simulated** with random numbers and
+do not come from any real baby. They have 300 genes and 20 samples (5 in each
+feeding group, 10 in each delivery group). Some genes were made different on
+purpose, so the program has something to find:
+
+| Genes | Higher in |
+|---|---|
+| `GENE001`–`GENE010` | formula (4×) |
+| `GENE011`–`GENE020` | breastfed (4×) |
+| `GENE021`–`GENE025` | mixed (3×) |
+| `GENE026`–`GENE030` | solids only (3×) |
+| `GENE031`–`GENE040` | C-section (3×) |
+
+`GENE298`–`GENE300` have no reads in any sample. The other genes have no real
+difference, so if one of them is marked different it is a false positive.
 
 ## How I will know it works
 
@@ -232,6 +258,7 @@ Tests (with `pytest`) check that:
 - Running the program creates both CSV files and one volcano plot per pair.
 - `--fc`, `--p` and `--use-fdr` change which genes are significant and
   different, and invalid values stop the program with a clear message.
+- The files in `example/` run, and the genes made different on purpose are found.
 - The top-genes list shows the different genes with the smallest p-values
   first, the right "higher in" group, `(none)` when no gene is different,
   and nothing with `--top 0`.
@@ -266,3 +293,9 @@ Tests (with `pytest`) check that:
      (1.5 and 0.05) as the defaults
 
    The AI added both, with tests (now 42, all passing), and updated this README.
+8. A student suggested in an
+   [issue](https://github.com/Michal-azimov/gene-expression-compare/issues/1)
+   to add example input files. I asked the AI to reply and to add the files. It
+   simulated the data in `example/`, added tests that run it, and fixed the
+   example table in this README (it had only one sample in two of the feeding
+   groups, so the program stopped with an error).

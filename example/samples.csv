@@ -1,0 +1,21 @@
+sample,delivery,feeding
+S01,C-section,formula
+S02,vaginal,formula
+S03,C-section,formula
+S04,vaginal,formula
+S05,C-section,formula
+S06,vaginal,breastfed
+S07,C-section,breastfed
+S08,vaginal,breastfed
+S09,C-section,breastfed
+S10,vaginal,breastfed
+S11,C-section,mixed
+S12,vaginal,mixed
+S13,C-section,mixed
+S14,vaginal,mixed
+S15,C-section,mixed
+S16,vaginal,solids only
+S17,C-section,solids only
+S18,vaginal,solids only
+S19,C-section,solids only
+S20,vaginal,solids only
