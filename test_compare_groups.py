@@ -212,6 +212,16 @@ def test_sample_missing_from_samples_file(files):
         cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r")
 
 
+@pytest.mark.parametrize("feeding", ["formula", "breastfed"])  # same group, other group
+def test_sample_listed_twice(files, feeding):
+    counts_path, _, tmp_path = files
+    samples = pd.concat([make_samples(), pd.DataFrame(
+        {"sample": ["F1"], "feeding": [feeding], "delivery": ["vaginal"]})])
+    samples_path = write(tmp_path, "s.csv", samples, index=False)
+    with pytest.raises(cg.InputError, match="listed more than once: F1$"):
+        cg.run(counts_path, samples_path, "feeding", out_dir=tmp_path / "r")
+
+
 def test_unknown_grouping_column(files):
     counts_path, samples_path, tmp_path = files
     with pytest.raises(cg.InputError, match="grouping column 'age' not found"):

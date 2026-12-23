@@ -49,6 +49,7 @@ also list only some of the groups (for example only `formula` and
 The program stops with a clear error message if:
 
 - a sample in the samples file is missing from the counts file, or the other way around
+- a sample is listed more than once in the samples file
 - the grouping column, or a group the user listed, does not exist
 - there are fewer than 2 groups to compare
 - a group has fewer than 2 samples (the statistical tests need at least 2 per group)
@@ -299,3 +300,8 @@ Tests (with `pytest`) check that:
    simulated the data in `example/`, added tests that run it, and fixed the
    example table in this README (it had only one sample in two of the feeding
    groups, so the program stopped with an error).
+9. Another student reported in an
+   [issue](https://github.com/Michal-azimov/gene-expression-compare/issues/2)
+   that a sample listed twice in the samples file was counted twice, with no
+   warning. I asked the AI to answer and fix it. The program now stops with an
+   error, using the check suggested in the issue, and tests cover it.

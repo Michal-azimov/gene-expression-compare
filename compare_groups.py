@@ -59,6 +59,11 @@ def select_groups(counts, samples, group_column, groups=None):
 
     groups is a list of group names, or None for all groups in the column.
     """
+    names = samples["sample"].dropna()
+    duplicated = names[names.duplicated()].unique()
+    if len(duplicated):
+        raise InputError(f"samples listed more than once: {', '.join(duplicated)}")
+
     in_samples = set(samples["sample"])
     in_counts = set(counts.columns)
     missing = sorted(in_samples - in_counts)
