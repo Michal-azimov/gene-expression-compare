@@ -173,6 +173,17 @@ both steps.
 
 ## How to run
 
+You need [Python](https://www.python.org/downloads/) 3 and
+[Git](https://git-scm.com/downloads). Download the project:
+
+```
+git clone https://github.com/Michal-azimov/gene-expression-compare.git
+cd gene-expression-compare
+```
+
+Without Git, you can click **Code** > **Download ZIP** on the GitHub page and
+unzip it. Then open a terminal in the project folder.
+
 Install the packages once:
 
 ```
@@ -325,3 +336,9 @@ Tests (with `pytest`) check that:
    error, using the check suggested in the issue, and tests cover it.
 10. For the day 9 assignment I asked the AI to continue building the project. It
     added the heatmap and the handling of repeated gene names, with tests.
+
+## About
+
+Written by Michal Azimov as part of the course
+[Programming in Python using AI](https://github.com/Code-Maven/wis-python-course-2026-10)
+at the Weizmann Institute of Science.
