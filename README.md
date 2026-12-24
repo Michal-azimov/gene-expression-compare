@@ -64,6 +64,7 @@ tested separately.
 1. **Normalizes** the read counts of each sample to counts per million (CPM):
    `CPM = count / total counts of the sample × 1,000,000`.
    This makes samples with different sequencing depth comparable.
+   Another method can be chosen, see [Normalization](#normalization).
 2. **Keeps all genes**, including genes with very few reads.
 3. **All groups at once.** For each gene:
    - the mean CPM in each group
@@ -90,6 +91,23 @@ tested separately.
 
    The pairwise numbers are calculated for all genes so the volcano plots
    show every gene, but only ANOVA-significant genes can be marked different.
+
+### Normalization
+
+- `--norm cpm` (default) divides by the total counts of the sample. If a few
+  genes are very high in one group, they take a large part of the total, and all
+  the other genes in that group look lower than they really are.
+- `--norm median-ratios` corrects for this with the median-of-ratios method of
+  [DESeq2](https://doi.org/10.1186/s13059-014-0550-8). Each count is divided by
+  the geometric mean of its gene over the compared samples, and the median of
+  these ratios is the size factor of the sample. It assumes that most genes do
+  not change between the groups.
+
+`median-ratios` can only use genes with reads in every compared sample. The
+program prints how many there are, and stops with an error if there are none.
+The normalized values are put on the same scale as CPM (1,000,000 per sample on
+average), so the `mean_cpm` columns keep their names. Only the normalization is
+taken from DESeq2: the tests are still the ANOVA and Welch's t-test.
 
 ### Cutoff options
 
@@ -226,6 +244,7 @@ Optional arguments:
 | `--fc` | `1.5` | Fold-change cutoff, in either direction. Must be greater than 1 |
 | `--p` | `0.05` | p-value cutoff. Must be between 0 and 1 |
 | `--use-fdr` | off | Apply the `--p` cutoff to the FDR instead of the p-value |
+| `--norm` | `cpm` | Normalization: `cpm` or `median-ratios`, see [Normalization](#normalization) |
 | `--top` | `10` | How many top different genes to list for each pair (`0` = none) |
 
 Run the tests:
@@ -271,6 +290,9 @@ difference, so if one of them is marked different it is a false positive.
 Tests (with `pytest`) check that:
 
 - CPM values of each sample add up to 1,000,000.
+- `--norm median-ratios` gives the right size factors. When one gene is very high
+  in one group, it marks only that gene as different, while CPM also marks the
+  genes that did not change.
 - A gene with the same counts in all groups is not significant and not different.
 - A gene that is 4× higher in one group than in all others is significant in
   the ANOVA and different in each pair with that group, with the right sign
@@ -336,6 +358,11 @@ Tests (with `pytest`) check that:
    error, using the check suggested in the issue, and tests cover it.
 10. For the day 9 assignment I asked the AI to continue building the project. It
     added the heatmap and the handling of repeated gene names, with tests.
+11. A student suggested in an
+    [issue](https://github.com/Michal-azimov/gene-expression-compare/issues/3)
+    to add a normalization that corrects for library composition. I asked the AI
+    to answer it. It added `--norm median-ratios`, with tests, and kept CPM as
+    the default.
 
 ## About
 

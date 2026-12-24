@@ -461,3 +461,62 @@ def test_heatmap_file(files, capsys):
     cg.run(counts_path, samples_path, "feeding", out_dir=out, fc_cutoff=1000)
     assert not (out / "heatmap.png").exists()
     assert "No heatmap" in capsys.readouterr().out
+
+
+# ---------- median-of-ratios normalization ----------
+
+def test_size_factors_follow_depth():
+    # S2 is S1 sequenced 4 times deeper; ZERO cannot be used
+    counts = pd.DataFrame({"S1": [10, 20, 30, 0], "S2": [40, 80, 120, 5]},
+                          index=["A", "B", "C", "ZERO"])
+    factors, genes_used = cg.size_factors(counts)
+    assert genes_used == 3
+    assert factors["S1"] == pytest.approx(0.5)
+    assert factors["S2"] == pytest.approx(2)
+    normalized = cg.to_median_ratios(counts)
+    assert np.allclose(normalized["S1"][:3], normalized["S2"][:3])
+    assert normalized.sum(axis=0).mean() == pytest.approx(1_000_000)
+
+
+def test_median_ratios_corrects_library_composition(tmp_path):
+    """One very high gene in group a must not make the other genes look lower."""
+    samples = ["a1", "a2", "a3", "b1", "b2", "b3"]
+    noise = [1.00, 1.02, 0.98, 1.01, 0.99, 1.00]
+    counts = pd.DataFrame({s: [100 * (g + 1) * n for g in range(20)]
+                           for s, n in zip(samples, noise)},
+                          index=[f"SAME{g}" for g in range(20)])
+    counts.loc["HUGE"] = [40_000, 41_000, 39_000, 1_000, 1_020, 980]
+    counts = counts.round().astype(int)
+    counts.index.name = "gene"
+    counts_path = write(tmp_path, "c.csv", counts, index=True)
+    samples_path = write(tmp_path, "s.csv", pd.DataFrame(
+        {"sample": samples, "group": ["a"] * 3 + ["b"] * 3}), index=False)
+
+    def different(norm):
+        _, pairwise = cg.run(counts_path, samples_path, "group",
+                             out_dir=tmp_path / norm, norm=norm)
+        return set(pairwise.loc[pairwise["different"] == "yes", "gene"])
+
+    assert len(different("cpm")) == 21  # every gene, 20 of them wrongly
+    assert different("median-ratios") == {"HUGE"}
+
+
+def test_median_ratios_needs_a_gene_in_every_sample():
+    counts = pd.DataFrame({"S1": [1, 0], "S2": [0, 1]}, index=["A", "B"])
+    with pytest.raises(cg.InputError, match="every sample"):
+        cg.normalize(counts, "median-ratios")
+
+
+def test_unknown_normalization():
+    with pytest.raises(cg.InputError, match="unknown normalization"):
+        cg.normalize(make_counts(), "tpm")
+
+
+def test_norm_option_on_the_example(tmp_path, capsys):
+    example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "example")
+    cg.main([os.path.join(example, "counts.csv"), os.path.join(example, "samples.csv"),
+             "--group", "feeding", "--norm", "median-ratios", "--out", str(tmp_path)])
+    assert "Normalization: median-ratios" in capsys.readouterr().out
+    pairwise = pd.read_csv(tmp_path / "pairwise_results.csv")
+    found = set(pairwise.loc[pairwise["different"] == "yes", "gene"])
+    assert {f"GENE{i:03d}" for i in range(1, 31)} <= found

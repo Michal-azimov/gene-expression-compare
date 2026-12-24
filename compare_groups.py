@@ -25,6 +25,7 @@ from scipy import stats
 
 FOLD_CHANGE_CUTOFF = 1.5
 P_VALUE_CUTOFF = 0.05
+NORMALIZATIONS = ("cpm", "median-ratios")
 HEATMAP_GENES = 30  # at most this many genes in the heatmap
 PSEUDOCOUNT = 1  # added to mean CPM so genes with no reads do not divide by zero
 
@@ -127,6 +128,45 @@ def to_cpm(counts):
         empty = ", ".join(totals[totals == 0].index)
         raise InputError(f"samples with no reads at all: {empty}")
     return counts / totals * 1_000_000
+
+
+def size_factors(counts):
+    """Size factor of each sample, with the median-of-ratios method of DESeq2.
+
+    Each count is divided by the geometric mean of its gene over all samples.
+    The size factor of a sample is the median of these ratios. Only genes with
+    reads in every sample can be used, because the geometric mean of the others
+    is zero. Returns the size factors and the number of genes used.
+    """
+    usable = counts[(counts > 0).all(axis=1)]
+    if usable.empty:
+        raise InputError("--norm median-ratios needs at least one gene with reads in "
+                         "every sample, and there is none. Use --norm cpm instead")
+    logs = np.log(usable)
+    ratios = logs.sub(logs.mean(axis=1), axis=0)
+    return np.exp(ratios.median(axis=0)), len(usable)
+
+
+def to_median_ratios(counts):
+    """Normalize each sample (column) by its size factor.
+
+    All values are then multiplied by one number, so that the samples have
+    1,000,000 reads on average. This keeps the values on the scale of CPM and
+    does not change any fold change between samples.
+    """
+    factors, genes_used = size_factors(counts)
+    print(f"Size factors calculated from {genes_used} gene(s) with reads in every sample")
+    normalized = counts / factors
+    return normalized * (1_000_000 / normalized.sum(axis=0).mean())
+
+
+def normalize(counts, method="cpm"):
+    if method == "cpm":
+        return to_cpm(counts)
+    if method == "median-ratios":
+        return to_median_ratios(counts)
+    raise InputError(f"unknown normalization '{method}', "
+                     f"choose from: {', '.join(NORMALIZATIONS)}")
 
 
 def bh_fdr(p_values):
@@ -355,14 +395,17 @@ def check_options(fc_cutoff, p_cutoff, top):
 
 
 def run(counts_path, samples_path, group_column, groups=None, out_dir="results",
-        fc_cutoff=FOLD_CHANGE_CUTOFF, p_cutoff=P_VALUE_CUTOFF, use_fdr=False, top=10):
+        fc_cutoff=FOLD_CHANGE_CUTOFF, p_cutoff=P_VALUE_CUTOFF, use_fdr=False, top=10,
+        norm="cpm"):
     """Run the whole analysis and write the output files. Returns the two tables."""
     check_options(fc_cutoff, p_cutoff, top)
     counts = load_counts(counts_path)
     samples = load_samples(samples_path)
     selected = select_groups(counts, samples, group_column, groups)
 
-    cpm = to_cpm(counts)
+    # only the samples that are compared, so the others do not affect the size factors
+    cpm = normalize(counts[[s for members in selected.values() for s in members]], norm)
+    print(f"Normalization: {norm}")
     anova = anova_table(cpm, selected, p_cutoff, use_fdr)
     significant = anova.loc[anova["significant"] == "yes", "gene"]
     pairwise = pairwise_table(cpm, selected, significant, fc_cutoff, p_cutoff, use_fdr)
@@ -406,11 +449,13 @@ def main(argv=None):
                         help="apply the --p cutoff to the FDR instead of the p-value")
     parser.add_argument("--top", type=int, default=10,
                         help="how many top genes to list per pair (default: 10, 0 = none)")
+    parser.add_argument("--norm", choices=NORMALIZATIONS, default="cpm",
+                        help="normalization: cpm, or median-ratios as in DESeq2 (default: cpm)")
     args = parser.parse_args(argv)
 
     try:
         run(args.counts, args.samples, args.group, args.groups, args.out,
-            args.fc, args.p, args.use_fdr, args.top)
+            args.fc, args.p, args.use_fdr, args.top, args.norm)
     except (InputError, FileNotFoundError) as error:
         sys.exit(f"Error: {error}")
 
