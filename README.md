@@ -356,8 +356,7 @@ Tests (with `pytest`) check that:
    that a sample listed twice in the samples file was counted twice, with no
    warning. I asked the AI to answer and fix it. The program now stops with an
    error, using the check suggested in the issue, and tests cover it.
-10. For the day 9 assignment I asked the AI to continue building the project. It
-    added the heatmap and the handling of repeated gene names, with tests.
+10. For the day 9 assignment I asked the AI to add the heatmap and the handling of repeated gene names, with tests.
 11. A student suggested in an
     [issue](https://github.com/Michal-azimov/gene-expression-compare/issues/3)
     to add a normalization that corrects for library composition. I asked the AI
